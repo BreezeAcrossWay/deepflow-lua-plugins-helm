@@ -1,0 +1,18 @@
+{{- if .Values.plugins }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "deepflow-lua-plugins.fullname" . }}-scripts
+  labels:
+    {{- include "deepflow-lua-plugins.labels" . | nindent 4 }}
+  annotations:
+    # Force update on every helm upgrade
+    helm.sh/revision: {{ .Release.Revision | quote }}
+data:
+  {{- range $name, $plugin := .Values.plugins }}
+  {{- if $plugin.enabled }}
+  {{ $name }}.lua: |
+{{ $plugin.script | indent 4 }}
+  {{- end }}
+  {{- end }}
+{{- end }}

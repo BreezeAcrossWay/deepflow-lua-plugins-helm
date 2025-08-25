@@ -1,0 +1,34 @@
+{{- if .Values.agentGroups }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "deepflow-lua-plugins.fullname" . }}-config
+  labels:
+    {{- include "deepflow-lua-plugins.labels" . | nindent 4 }}
+  annotations:
+    # Force update on every helm upgrade
+    helm.sh/revision: {{ .Release.Revision | quote }}
+data:
+  {{- range $groupKey, $groupConfig := .Values.agentGroups }}
+  {{- if $groupConfig.enabled }}
+  {{ $groupKey }}-config.yaml: |
+    global:
+      {{- toYaml $groupConfig.globalConfig | nindent 6 }}
+    plugins:
+      lua_plugins:
+      {{- $enabledPlugins := list }}
+      {{- range $pluginName, $pluginConfig := $.Values.plugins }}
+      {{- if and $pluginConfig.enabled (has $groupKey $pluginConfig.targetGroups) }}
+      {{- $enabledPlugins = append $enabledPlugins $pluginName }}
+      {{- end }}
+      {{- end }}
+      {{- if $enabledPlugins }}
+      {{- range $enabledPlugins }}
+        - {{ . }}
+      {{- end }}
+      {{- else }}
+        []
+      {{- end }}
+  {{- end }}
+  {{- end }}
+{{- end }}

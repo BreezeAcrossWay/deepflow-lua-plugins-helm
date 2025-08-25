@@ -1,0 +1,115 @@
+# Production environment configuration for DeepFlow Lua Plugins
+# This example shows a production-ready configuration with proper resource management
+
+deepflow:
+  server:
+    # Use actual production server address
+    host: "deepflow-server.production"
+    port: 20035
+
+image:
+  repository: "your-production-registry.com/deepflow/lua-plugin-updater"
+  tag: "v1.0.0"
+  pullPolicy: Always  # Always pull in production for security updates
+
+# Production agent groups
+agentGroups:
+  production:
+    enabled: true
+    groupName: "production-cluster"
+    globalConfig:
+      limits:
+        max_millicpus: 1500
+        max_memory: 2048
+        max_sockets: 2048
+        max_sockets_tolerate_interval: 60s
+      tunning:
+        process_scheduling_priority: 0
+        
+  staging:
+    enabled: false  # Enable only when needed
+    groupName: "staging-cluster"
+    globalConfig:
+      limits:
+        max_millicpus: 1000
+        max_memory: 1024
+        max_sockets: 1024
+        max_sockets_tolerate_interval: 60s
+
+plugins:
+  crdWorkload:
+    enabled: true
+    targetGroups: ["production"]
+    # Production-tested BlueKing script
+    script: |
+      package.path = package.path..";/bin/?.lua"
+      local dkjson = require("dkjson")
+
+      function GetWorkloadTypeAndName(metaJsonStr)
+          local metaData = dkjson.decode(metaJsonStr, 1, nil)
+          local validKindList = {"Deployment", "StatefulSet", "DaemonSet", "CloneSet"}
+          local workloadType = ""
+          local workloadName = ""
+          local annotations = metaData["annotations"] or {}
+
+          for key in pairs(annotations) do
+              local lowerKey = string.lower(key)
+              for i = 1, #validKindList do
+                  if string.find(lowerKey, string.lower(validKindList[i])) then
+                      workloadType = validKindList[i]
+                      break
+                  end
+              end
+              if workloadType ~= "" then
+                  break
+              end
+          end
+
+          if workloadType == "" then
+              return workloadType, workloadName
+          else
+              workloadName = tostring(metaData["name"] or "")
+          end
+          return workloadType, workloadName
+      end
+
+# Production-appropriate settings
+advanced:
+  validation:
+    enabled: true
+    timeout: 60  # Longer timeout for production stability
+    
+  onFailure:
+    keepFailedJobs: true
+    retryCount: 5  # More retries in production
+    
+  debug:
+    enabled: false  # Disable debug logging in production
+    verbose: false
+
+# Production resource allocation
+resources:
+  limits:
+    cpu: 500m
+    memory: 512Mi
+  requests:
+    cpu: 200m
+    memory: 256Mi
+
+# Production node scheduling
+nodeSelector:
+  kubernetes.io/os: linux
+  # node-type: system  # Uncomment if you have dedicated system nodes
+
+# Production tolerations (if needed)
+tolerations:
+- key: "node-role.kubernetes.io/control-plane"
+  operator: "Exists"
+  effect: "NoSchedule"
+
+serviceAccount:
+  create: true
+  automount: true
+  annotations:
+    # Add production-specific annotations if needed
+    # eks.amazonaws.com/role-arn: arn:aws:iam::ACCOUNT:role/deepflow-plugins

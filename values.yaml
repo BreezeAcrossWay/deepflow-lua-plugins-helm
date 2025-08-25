@@ -1,0 +1,168 @@
+# Default values for deepflow-lua-plugins
+# This is a YAML-formatted file.
+
+# DeepFlow server connection configuration
+deepflow:
+  server:
+    # DeepFlow server service name or IP
+    host: "deepflow-server.deepflow"
+    # DeepFlow server API port (default: 20035)
+    port: 20035
+    # Optional authentication (if required by your DeepFlow setup)
+    auth:
+      enabled: false
+      # token: "your-auth-token"
+
+# Container image configuration for the config updater
+image:
+  repository: "deepflow/lua-plugin-updater"
+  # Override this with your own registry if building custom image
+  # repository: "your-registry.com/deepflow/lua-plugin-updater"
+  tag: "v1.0.0"
+  pullPolicy: IfNotPresent
+
+# Agent group configurations
+# Each key represents a logical grouping, mapped to actual DeepFlow agent group names
+agentGroups:
+  # Default agent group
+  default:
+    enabled: true
+    # The actual agent group name in DeepFlow (use 'deepflow-ctl agent-group list' to find)
+    groupName: "default"
+    # Agent configuration for this group
+    globalConfig:
+      limits:
+        max_millicpus: 1000
+        max_memory: 1024
+        max_sockets: 1024
+        max_sockets_tolerate_interval: 60s
+      tunning:
+        process_scheduling_priority: 0
+  
+  # Example: Gaming workload agent group
+  gaming:
+    enabled: false
+    groupName: "gaming-cluster"
+    globalConfig:
+      limits:
+        max_millicpus: 2000
+        max_memory: 2048
+        max_sockets: 2048
+        max_sockets_tolerate_interval: 60s
+      tunning:
+        process_scheduling_priority: 0
+
+# Lua plugin configurations
+plugins:
+  # CRD Workload Recognition Plugin
+  # This plugin recognizes CRD workloads (like GameDeployment) and maps them to standard workload types
+  crdWorkload:
+    enabled: true
+    # Which agent groups should this plugin be applied to
+    targetGroups: ["default"]
+    # The Lua script content (using the proven BlueKing script)
+    script: |
+      package.path = package.path..";/bin/?.lua"
+      local dkjson = require("dkjson")
+
+      function GetWorkloadTypeAndName(metaJsonStr)
+          local metaData = dkjson.decode(metaJsonStr, 1, nil)
+          local validKindList = {"Deployment", "StatefulSet", "DaemonSet", "CloneSet"}
+          local workloadType = ""
+          local workloadName = ""
+          local annotations = metaData["annotations"] or {}
+
+          -- Match valid workload types from annotations (case insensitive)
+          for key in pairs(annotations) do
+              local lowerKey = string.lower(key)  -- Convert key to lowercase
+              for i = 1, #validKindList do
+                  if string.find(lowerKey, string.lower(validKindList[i])) then
+                      workloadType = validKindList[i]  -- Use original value
+                      break
+                  end
+              end
+              if workloadType ~= "" then
+                  break
+              end
+          end
+
+          if workloadType == "" then
+              return workloadType, workloadName
+          else
+              workloadName = tostring(metaData["name"] or "")
+          end
+          return workloadType, workloadName
+      end
+
+  # Example: Custom Labels Plugin (disabled by default)
+  customLabels:
+    enabled: false
+    targetGroups: ["gaming"]
+    script: |
+      package.path = package.path..";/bin/?.lua"
+      local dkjson = require("dkjson")
+      
+      function ExtractCustomLabels(metaJsonStr)
+          -- Custom label extraction logic
+          -- This is a placeholder for custom implementations
+          local metaData = dkjson.decode(metaJsonStr, 1, nil)
+          local labels = metaData["labels"] or {}
+          
+          -- Example: Extract game-specific labels
+          local customLabels = {}
+          if labels["game.io/type"] then
+              customLabels["game_type"] = labels["game.io/type"]
+          end
+          
+          return customLabels
+      end
+
+# Advanced configuration options
+advanced:
+  # Configuration validation
+  validation:
+    enabled: true
+    timeout: 30
+  
+  # Failure handling
+  onFailure:
+    # Keep failed jobs for debugging
+    keepFailedJobs: true
+    # Number of retries for failed jobs
+    retryCount: 3
+  
+  # Debug options
+  debug:
+    enabled: false
+    # Enable verbose logging
+    verbose: false
+
+# Kubernetes resource configuration
+resources: {}
+  # limits:
+  #   cpu: 100m
+  #   memory: 128Mi
+  # requests:
+  #   cpu: 100m
+  #   memory: 128Mi
+
+# Node selector for job pods
+nodeSelector: {}
+
+# Tolerations for job pods
+tolerations: []
+
+# Affinity for job pods
+affinity: {}
+
+# Service Account configuration
+serviceAccount:
+  # Specifies whether a service account should be created
+  create: true
+  # Automatically mount a ServiceAccount's API credentials?
+  automount: true
+  # Annotations to add to the service account
+  annotations: {}
+  # The name of the service account to use.
+  # If not set and create is true, a name is generated using the fullname template
+  name: ""

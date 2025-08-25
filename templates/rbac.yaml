@@ -1,0 +1,42 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "deepflow-lua-plugins.serviceAccountName" . }}
+  labels:
+    {{- include "deepflow-lua-plugins.labels" . | nindent 4 }}
+  {{- with .Values.serviceAccount.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+automountServiceAccountToken: {{ .Values.serviceAccount.automount }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "deepflow-lua-plugins.fullname" . }}-reader
+  labels:
+    {{- include "deepflow-lua-plugins.labels" . | nindent 4 }}
+rules:
+# Need to read configmaps for lua scripts and configurations
+- apiGroups: [""]
+  resources: ["configmaps"]
+  verbs: ["get", "list"]
+# Need to read services to discover DeepFlow server
+- apiGroups: [""]
+  resources: ["services"]
+  verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "deepflow-lua-plugins.fullname" . }}-reader-binding
+  labels:
+    {{- include "deepflow-lua-plugins.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "deepflow-lua-plugins.fullname" . }}-reader
+subjects:
+- kind: ServiceAccount
+  name: {{ include "deepflow-lua-plugins.serviceAccountName" . }}
+  namespace: {{ .Release.Namespace }}

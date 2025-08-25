@@ -1,0 +1,115 @@
+# Gaming scenario configuration for DeepFlow Lua Plugins
+# This example shows how to configure the chart for gaming workloads with GameDeployment CRDs
+
+deepflow:
+  server:
+    # Replace with your actual DeepFlow server address
+    host: "deepflow-server.deepflow"
+    port: 20035
+
+# Container image configuration
+image:
+  repository: "deepflow/lua-plugin-updater"
+  tag: "v1.0.0"
+  pullPolicy: IfNotPresent
+
+# Agent group configurations for gaming environment
+agentGroups:
+  # Default group for general workloads
+  default:
+    enabled: true
+    # Replace with your actual agent group name from 'deepflow-ctl agent-group list'
+    groupName: "bcs-alpha-default"
+    globalConfig:
+      limits:
+        max_millicpus: 1000
+        max_memory: 1024
+        max_sockets: 1024
+        max_sockets_tolerate_interval: 60s
+      tunning:
+        process_scheduling_priority: 0
+        
+  # Gaming-specific agent group with higher resource limits
+  gaming:
+    enabled: true
+    groupName: "bcs-alpha-gaming"
+    globalConfig:
+      limits:
+        max_millicpus: 2000
+        max_memory: 2048
+        max_sockets: 2048
+        max_sockets_tolerate_interval: 60s
+      tunning:
+        process_scheduling_priority: 0
+
+# Plugin configurations
+plugins:
+  # CRD Workload Recognition Plugin (using BlueKing's proven script)
+  crdWorkload:
+    enabled: true
+    targetGroups: ["default", "gaming"]
+    # Original BlueKing script - DO NOT MODIFY unless necessary
+    script: |
+      package.path = package.path..";/bin/?.lua"
+      local dkjson = require("dkjson")
+
+      function GetWorkloadTypeAndName(metaJsonStr)
+          local metaData = dkjson.decode(metaJsonStr, 1, nil)
+          local validKindList = {"Deployment", "StatefulSet", "DaemonSet", "CloneSet"}
+          local workloadType = ""
+          local workloadName = ""
+          local annotations = metaData["annotations"] or {}
+
+          -- Match valid workload types from annotations (case insensitive)
+          for key in pairs(annotations) do
+              local lowerKey = string.lower(key)  -- Convert key to lowercase
+              for i = 1, #validKindList do
+                  if string.find(lowerKey, string.lower(validKindList[i])) then
+                      workloadType = validKindList[i]  -- Use original value
+                      break
+                  end
+              end
+              if workloadType ~= "" then
+                  break
+              end
+          end
+
+          if workloadType == "" then
+              return workloadType, workloadName
+          else
+              workloadName = tostring(metaData["name"] or "")
+          end
+          return workloadType, workloadName
+      end
+
+# Advanced configurations for production use
+advanced:
+  # Enable validation to catch configuration errors early
+  validation:
+    enabled: true
+    timeout: 30
+    
+  # Failure handling
+  onFailure:
+    # Keep failed jobs for debugging in production
+    keepFailedJobs: true
+    retryCount: 3
+    
+  # Enable debug for initial deployment
+  debug:
+    enabled: true
+    verbose: true
+
+# Resource limits for the configuration job
+resources:
+  limits:
+    cpu: 200m
+    memory: 256Mi
+  requests:
+    cpu: 100m
+    memory: 128Mi
+
+# Service account configuration
+serviceAccount:
+  create: true
+  automount: true

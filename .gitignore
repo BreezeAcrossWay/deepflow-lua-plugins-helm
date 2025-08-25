@@ -1,0 +1,39 @@
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs
+*.log
+
+# Temporary files
+*.tmp
+*.temp
+*.bak
+
+# Build artifacts
+dist/
+build/
+target/
+
+# Docker
+.dockerignore
+
+# Personal configuration files (these should not be committed)
+my-values.yaml
+local-values.yaml
+*-local.yaml
+
+# Helm
+*.tgz

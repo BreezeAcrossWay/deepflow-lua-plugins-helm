@@ -1,0 +1,99 @@
+{{- if and .Values.plugins .Values.advanced.validation.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "deepflow-lua-plugins.fullname" . }}-validate-{{ now | unixEpoch }}
+  labels:
+    {{- include "deepflow-lua-plugins.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "5"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  template:
+    metadata:
+      labels:
+        {{- include "deepflow-lua-plugins.selectorLabels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "deepflow-lua-plugins.serviceAccountName" . }}
+      containers:
+      - name: validator
+        image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        command:
+        - /bin/sh
+        - -c
+        - |
+          set -e
+          echo "🔍 Validating DeepFlow Lua Plugin Configuration"
+          echo "============================================="
+          
+          # Test DeepFlow server connectivity
+          echo "📡 Testing DeepFlow Server connectivity..."
+          if timeout {{ .Values.advanced.validation.timeout }} curl -f -s "http://${DEEPFLOW_SERVER}/v1/health" > /dev/null; then
+            echo "✅ DeepFlow Server is reachable"
+          else
+            echo "❌ Cannot connect to DeepFlow Server at ${DEEPFLOW_SERVER}"
+            echo "Please check:"
+            echo "  1. Server address and port are correct"
+            echo "  2. Network connectivity from this cluster"
+            echo "  3. DeepFlow Server is running and healthy"
+            exit 1
+          fi
+          
+          # Validate agent groups exist
+          echo ""
+          echo "📋 Validating agent groups..."
+          {{- range $groupKey, $groupConfig := .Values.agentGroups }}
+          {{- if $groupConfig.enabled }}
+          echo "🔍 Checking agent group: {{ $groupConfig.groupName }}"
+          if deepflow-ctl agent-group list -i ${DEEPFLOW_SERVER} --output json | jq -e '.[] | select(.name=="{{ $groupConfig.groupName }}") | .id' > /dev/null; then
+            echo "✅ Agent group '{{ $groupConfig.groupName }}' found"
+          else
+            echo "❌ Agent group '{{ $groupConfig.groupName }}' not found"
+            echo "📋 Available groups:"
+            deepflow-ctl agent-group list -i ${DEEPFLOW_SERVER} || true
+            exit 1
+          fi
+          {{- end }}
+          {{- end }}
+          
+          # Validate Lua scripts syntax (basic check)
+          echo ""
+          echo "📄 Validating Lua scripts syntax..."
+          {{- range $name, $plugin := .Values.plugins }}
+          {{- if $plugin.enabled }}
+          echo "🔍 Checking plugin: {{ $name }}"
+          # Basic syntax check - ensure required function exists
+          if echo '{{ $plugin.script }}' | grep -q "function GetWorkloadTypeAndName"; then
+            echo "✅ Plugin '{{ $name }}' has required GetWorkloadTypeAndName function"
+          else
+            echo "⚠️  Plugin '{{ $name }}' might be missing GetWorkloadTypeAndName function"
+          fi
+          {{- end }}
+          {{- end }}
+          
+          echo ""
+          echo "🎉 All validations passed successfully!"
+          
+        env:
+        - name: DEEPFLOW_SERVER
+          value: "{{ .Values.deepflow.server.host }}:{{ .Values.deepflow.server.port }}"
+        {{- if .Values.resources }}
+        resources:
+          {{- toYaml .Values.resources | nindent 10 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

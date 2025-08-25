@@ -1,0 +1,189 @@
+{{- if .Values.plugins }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "deepflow-lua-plugins.jobName" . }}
+  labels:
+    {{- include "deepflow-lua-plugins.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-delete-policy": before-hook-creation{{- if not .Values.advanced.onFailure.keepFailedJobs }},hook-succeeded{{- end }}
+spec:
+  backoffLimit: {{ .Values.advanced.onFailure.retryCount | default 3 }}
+  template:
+    metadata:
+      labels:
+        {{- include "deepflow-lua-plugins.selectorLabels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "deepflow-lua-plugins.serviceAccountName" . }}
+      containers:
+      - name: config-updater
+        image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        command:
+        - /bin/sh
+        - -c
+        - |
+          set -e
+          {{- if .Values.advanced.debug.verbose }}
+          set -x
+          {{- end }}
+          
+          echo "🚀 DeepFlow Lua Plugin Configuration Updater"
+          echo "============================================"
+          echo "📋 Chart: {{ .Chart.Name }} v{{ .Chart.Version }}"
+          echo "📦 Release: {{ .Release.Name }}"
+          echo "🏷️  Namespace: {{ .Release.Namespace }}"
+          echo "🖥️  DeepFlow Server: ${DEEPFLOW_SERVER}"
+          echo ""
+          
+          # Test connectivity first
+          echo "📡 Testing DeepFlow Server connectivity..."
+          if ! timeout 10 curl -f -s "http://${DEEPFLOW_SERVER}/v1/health" > /dev/null; then
+            echo "❌ Cannot connect to DeepFlow Server at ${DEEPFLOW_SERVER}"
+            exit 1
+          fi
+          echo "✅ DeepFlow Server is reachable"
+          
+          # Process each enabled agent group
+          {{- $totalGroups := 0 }}
+          {{- range $groupKey, $groupConfig := .Values.agentGroups }}
+          {{- if $groupConfig.enabled }}
+          {{- $totalGroups = add $totalGroups 1 }}
+          {{- end }}
+          {{- end }}
+          
+          echo "📊 Processing {{ $totalGroups }} agent group(s)..."
+          echo ""
+          
+          {{- range $groupKey, $groupConfig := .Values.agentGroups }}
+          {{- if $groupConfig.enabled }}
+          echo "🔧 Processing agent group: {{ $groupConfig.groupName }}"
+          echo "   Logical name: {{ $groupKey }}"
+          
+          # Get agent group ID
+          echo "🔍 Looking up agent group ID..."
+          GROUP_ID=$(deepflow-ctl agent-group list -i ${DEEPFLOW_SERVER} --output json 2>/dev/null | \
+            jq -r '.[] | select(.name=="{{ $groupConfig.groupName }}") | .id' 2>/dev/null || echo "")
+          
+          if [[ -z "$GROUP_ID" || "$GROUP_ID" == "null" ]]; then
+            echo "❌ Agent group '{{ $groupConfig.groupName }}' not found"
+            echo "📋 Available agent groups:"
+            deepflow-ctl agent-group list -i ${DEEPFLOW_SERVER} 2>/dev/null || echo "Failed to list groups"
+            exit 1
+          fi
+          
+          echo "✅ Found agent group ID: $GROUP_ID"
+          
+          # Check which plugins are enabled for this group
+          ENABLED_PLUGINS=""
+          {{- range $pluginName, $pluginConfig := $.Values.plugins }}
+          {{- if and $pluginConfig.enabled (has $groupKey $pluginConfig.targetGroups) }}
+          ENABLED_PLUGINS="${ENABLED_PLUGINS}{{ $pluginName }} "
+          {{- end }}
+          {{- end }}
+          
+          if [[ -n "$ENABLED_PLUGINS" ]]; then
+            echo "🔌 Enabled plugins: $ENABLED_PLUGINS"
+            
+            # Display configuration if verbose mode is on
+            {{- if .Values.advanced.debug.verbose }}
+            echo "📄 Configuration content:"
+            cat /config/{{ $groupKey }}-config.yaml
+            echo ""
+            {{- end }}
+            
+            # Apply configuration
+            echo "⚙️  Applying configuration..."
+            if deepflow-ctl agent-group-config update "$GROUP_ID" -i ${DEEPFLOW_SERVER} -f "/config/{{ $groupKey }}-config.yaml"; then
+              echo "✅ Configuration applied successfully"
+            else
+              echo "❌ Failed to apply configuration"
+              exit 1
+            fi
+            
+            # Verify configuration
+            echo "🔍 Verifying configuration..."
+            if deepflow-ctl agent-group-config list "$GROUP_ID" -i ${DEEPFLOW_SERVER} -o yaml | grep -q "lua_plugins"; then
+              echo "✅ Lua plugins configuration verified"
+            else
+              echo "⚠️  Configuration applied but lua_plugins section not found in verification"
+            fi
+            
+          else
+            echo "ℹ️  No plugins enabled for this group"
+          fi
+          
+          echo ""
+          {{- end }}
+          {{- end }}
+          
+          echo "🎉 Configuration update completed successfully!"
+          echo ""
+          echo "📋 Summary:"
+          echo "   - Plugin type: CRD Workload Recognition"
+          echo "   - Script source: BlueKing community (proven solution)"
+          echo "   - Recognition method: Annotation keyword matching"
+          echo "   - Supported CRDs: GameDeployment, TKEGameDeployment, CloneSet, etc."
+          echo ""
+          echo "🔍 Next steps:"
+          echo "   1. Monitor DeepFlow Agent logs for plugin loading:"
+          echo "      kubectl logs -n {{ .Release.Namespace }} daemonset/deepflow-agent | grep -i lua"
+          echo ""
+          echo "   2. Verify workload labels in DeepFlow WebUI:"
+          echo "      Look for 'workload_type' and 'workload_name' in flow data"
+          echo ""
+          echo "   3. Test with your CRD resources:"
+          echo "      Check that GameDeployment → workload_type=Deployment mapping works"
+          echo ""
+          echo "📞 Support:"
+          echo "   - DeepFlow Documentation: https://deepflow.io/docs/"
+          echo "   - Community: https://github.com/deepflowio/deepflow"
+          
+        env:
+        - name: DEEPFLOW_SERVER
+          value: "{{ .Values.deepflow.server.host }}:{{ .Values.deepflow.server.port }}"
+        - name: CONFIG_PATH
+          value: "/config"
+        - name: LUA_PATH
+          value: "/lua"
+        - name: VERBOSE
+          value: "{{ .Values.advanced.debug.verbose | default false }}"
+        {{- if .Values.deepflow.server.auth.enabled }}
+        - name: DEEPFLOW_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: {{ include "deepflow-lua-plugins.fullname" . }}-auth
+              key: token
+        {{- end }}
+        volumeMounts:
+        - name: config-volume
+          mountPath: /config
+        - name: lua-scripts
+          mountPath: /lua
+        {{- if .Values.resources }}
+        resources:
+          {{- toYaml .Values.resources | nindent 10 }}
+        {{- end }}
+      volumes:
+      - name: config-volume
+        configMap:
+          name: {{ include "deepflow-lua-plugins.fullname" . }}-config
+      - name: lua-scripts
+        configMap:
+          name: {{ include "deepflow-lua-plugins.fullname" . }}-scripts
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
